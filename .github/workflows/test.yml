@@ -1,0 +1,174 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ping.sh against a local listener: every status mapping, invalid input,
+  # HTTP 500, refused connections, and no token in stdout or stderr.
+  script:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash tests/run.sh
+
+  # The action itself (uses: ./) through the runner.
+  action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Start a local ping sink
+        id: sink
+        shell: bash
+        run: |
+          python3 tests/server.py "$RUNNER_TEMP/hits.log" "$RUNNER_TEMP/port" >/dev/null 2>&1 &
+          for _ in $(seq 1 50); do [ -s "$RUNNER_TEMP/port" ] && break; sleep 0.1; done
+          port="$(cat "$RUNNER_TEMP/port")"
+          echo "url=http://127.0.0.1:$port/pk_test" >>"$GITHUB_OUTPUT"
+          echo "url500=http://127.0.0.1:$port/500/pk_test" >>"$GITHUB_OUTPUT"
+
+      - name: status=success
+        id: success
+        uses: ./
+        with:
+          ping-url: ${{ steps.sink.outputs.url }}
+          status: success
+
+      - name: status=fail (trailing slash)
+        id: fail
+        uses: ./
+        with:
+          ping-url: ${{ steps.sink.outputs.url }}/
+          status: fail
+
+      - name: status=auto while the job is succeeding
+        id: auto
+        uses: ./
+        with:
+          ping-url: ${{ steps.sink.outputs.url }}
+
+      - name: invalid timeout fails the step
+        id: badtimeout
+        continue-on-error: true
+        uses: ./
+        with:
+          ping-url: ${{ steps.sink.outputs.url }}
+          status: success
+          timeout: "10; echo injected"
+
+      - name: unreachable, fail-on-error=false passes
+        id: unreachable_soft
+        uses: ./
+        with:
+          ping-url: http://127.0.0.1:1/pk_test
+          status: success
+          retries: "1"
+
+      - name: unreachable, fail-on-error=true fails
+        id: unreachable_hard
+        continue-on-error: true
+        uses: ./
+        with:
+          ping-url: http://127.0.0.1:1/pk_test
+          status: success
+          retries: "0"
+          fail-on-error: "true"
+
+      - name: HTTP 500, fail-on-error=false passes
+        id: http500
+        uses: ./
+        with:
+          ping-url: ${{ steps.sink.outputs.url500 }}
+          status: success
+          retries: "0"
+
+      - name: Check requests and outputs
+        shell: bash
+        env:
+          SUCCESS_KIND: ${{ steps.success.outputs.kind }}
+          SUCCESS_SENT: ${{ steps.success.outputs.sent }}
+          FAIL_KIND: ${{ steps.fail.outputs.kind }}
+          AUTO_KIND: ${{ steps.auto.outputs.kind }}
+          BADTIMEOUT: ${{ steps.badtimeout.outcome }}
+          SOFT: ${{ steps.unreachable_soft.outcome }}
+          SOFT_SENT: ${{ steps.unreachable_soft.outputs.sent }}
+          HARD: ${{ steps.unreachable_hard.outcome }}
+          H500: ${{ steps.http500.outcome }}
+          H500_SENT: ${{ steps.http500.outputs.sent }}
+        run: |
+          set -u
+          printf 'GET /pk_test\nGET /pk_test/fail\nGET /pk_test\nGET /500/pk_test\n' >"$RUNNER_TEMP/want.log"
+          diff "$RUNNER_TEMP/want.log" "$RUNNER_TEMP/hits.log"
+          test "$SUCCESS_KIND" = success
+          test "$SUCCESS_SENT" = true
+          test "$FAIL_KIND" = fail
+          test "$AUTO_KIND" = success
+          test "$BADTIMEOUT" = failure
+          test "$SOFT" = success
+          test "$SOFT_SENT" = false
+          test "$HARD" = failure
+          test "$H500" = success
+          test "$H500_SENT" = false
+          echo "all action checks passed"
+
+  # status=auto after a real failed step must send /fail. The job fails on
+  # purpose, so it carries continue-on-error and a second job checks it.
+  auto-after-failure:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      kind: ${{ steps.ping.outputs.kind }}
+      hits: ${{ steps.hits.outputs.hits }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start a local ping sink
+        id: sink
+        shell: bash
+        run: |
+          python3 tests/server.py "$RUNNER_TEMP/hits.log" "$RUNNER_TEMP/port" >/dev/null 2>&1 &
+          for _ in $(seq 1 50); do [ -s "$RUNNER_TEMP/port" ] && break; sleep 0.1; done
+          echo "url=http://127.0.0.1:$(cat "$RUNNER_TEMP/port")/pk_test" >>"$GITHUB_OUTPUT"
+      - name: The job's real work fails
+        run: exit 1
+      - name: Picokoi ping
+        id: ping
+        if: always()
+        uses: ./
+        with:
+          ping-url: ${{ steps.sink.outputs.url }}
+      - name: Record what the sink saw
+        id: hits
+        if: always()
+        shell: bash
+        # Only the path shape leaves the job: the test token never does.
+        run: echo "hits=$(sed 's/pk_test/TOKEN/' "$RUNNER_TEMP/hits.log" | tr '\n' ',')" >>"$GITHUB_OUTPUT"
+
+  check-auto-after-failure:
+    needs: auto-after-failure
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: status=auto sent /fail after the failed step
+        env:
+          KIND: ${{ needs.auto-after-failure.outputs.kind }}
+          HITS: ${{ needs.auto-after-failure.outputs.hits }}
+        run: |
+          test "$KIND" = fail
+          test "$HITS" = "GET /TOKEN/fail,"
+          echo "auto after failure sent /fail"

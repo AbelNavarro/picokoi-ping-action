@@ -1,0 +1,51 @@
+name: Picokoi Heartbeat Ping
+description: Ping a Picokoi heartbeat check when a scheduled GitHub Actions workflow succeeds or fails.
+author: Picokoi
+branding:
+  icon: activity
+  color: blue
+
+inputs:
+  ping-url:
+    description: Your check's full ping URL (https://ping.picokoi.com/<token>). Store it in a secret, e.g. secrets.PICOKOI_PING_URL.
+    required: true
+  status:
+    description: "auto (default: success ping when the job is succeeding, /fail ping when it failed or was cancelled), success, or fail."
+    required: false
+    default: auto
+  timeout:
+    description: Seconds allowed for each attempt (1-300).
+    required: false
+    default: "10"
+  retries:
+    description: Retries on transient errors such as timeouts, refused connections, 429 and 5xx (0-20).
+    required: false
+    default: "5"
+  fail-on-error:
+    description: Fail this step when the ping cannot be sent. Default false, so a network blip to Picokoi never breaks your job. Invalid inputs always fail the step.
+    required: false
+    default: "false"
+
+outputs:
+  kind:
+    description: The ping that was attempted, success or fail.
+    value: ${{ steps.ping.outputs.kind }}
+  sent:
+    description: true if Picokoi accepted the ping, false otherwise.
+    value: ${{ steps.ping.outputs.sent }}
+
+runs:
+  using: composite
+  steps:
+    - id: ping
+      shell: bash
+      # Every input reaches the script through env only, never through text
+      # interpolated into `run:`, so no input can inject shell code.
+      env:
+        PICOKOI_PING_URL: ${{ inputs.ping-url }}
+        PICOKOI_STATUS: ${{ inputs.status }}
+        PICOKOI_JOB_STATUS: ${{ job.status }}
+        PICOKOI_TIMEOUT: ${{ inputs.timeout }}
+        PICOKOI_RETRIES: ${{ inputs.retries }}
+        PICOKOI_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+      run: bash "$GITHUB_ACTION_PATH/ping.sh"
