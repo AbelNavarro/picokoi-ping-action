@@ -2,7 +2,7 @@
 
 Get alerted when a scheduled GitHub Actions workflow fails, or stops running at all.
 
-This action pings your [Picokoi](https://picokoi.com) check at the end of a job: a success ping when the job succeeded, a `/fail` ping when it failed or was cancelled. If a ping reports failure, or no ping arrives on schedule (the workflow broke, was disabled, or GitHub never started it), Picokoi alerts you on Slack, Discord, Microsoft Teams, Telegram or a signed webhook.
+This action pings your [Picokoi](https://picokoi.com) check at the end of a job: a success ping when the job succeeded, a `/fail` ping when it failed or was cancelled. If a ping reports failure, or no ping arrives on schedule (the workflow broke, was disabled, or GitHub never started it), Picokoi alerts you by email (your own sign-in address, no SMTP setup), Slack, Discord, Microsoft Teams, Telegram or a signed webhook.
 
 - Composite action: plain `bash` + `curl`, no Node.js runtime, starts instantly on `ubuntu-latest` and `macos-latest`.
 - The ping URL never appears in your logs: it is masked before anything else runs, passed through `env` only, and scrubbed from curl's error messages.
@@ -20,7 +20,7 @@ Without an account, from a terminal (one request, no token):
 curl -sS https://picokoi.com/v1/trial/checks -d '{"name":"nightly-sync","cron":"0 3 * * *"}'
 ```
 
-The answer holds `ping_url` (shown only once) and `claim_url`. Trial checks send no alerts and expire after 24 hours if no ping arrived, 72 hours otherwise: open `claim_url` and sign in to keep the check with the same ping URL and add alerts. You can also create one in a browser at [picokoi.com/try](https://picokoi.com/try).
+The answer holds `ping_url` (shown only once) and `claim_url`. Trial checks send no alerts and expire after 24 hours if no ping arrived, 72 hours otherwise: open `claim_url` and sign in with Google or GitHub to keep the check with the same ping URL; new accounts get email alerts to their sign-in address right away, and you can add Slack, Discord, Teams, Telegram or a webhook. You can also create one in a browser at [picokoi.com/try](https://picokoi.com/try).
 
 Schedules are `"every":"1h"` (or `"15m"`, `"7d"`) or a 5-field UTC `"cron"`. GitHub may start scheduled workflows late when it is busy, so give the check a grace window that covers that, for example `"grace":"1h"`.
 
@@ -106,6 +106,10 @@ Without `if:`, a step runs only when every earlier step succeeded.
 
 A step that fails under `continue-on-error: true` does not make the job fail, so `status: auto` still sends a success ping after it.
 
+## Deploy notifications
+
+This action answers "did my scheduled workflow run?". To be told *every time* something happens, for example each deploy that succeeds or fails, send a Picokoi event from the workflow instead: one `curl` to a secret event URL (`https://ping.picokoi.com/e/pke_...`) notifies the channels you chose, with the commit and a link. See the [deploy notification recipe](https://picokoi.com/recipes/deploy-notification) and [picokoi.com/notifications](https://picokoi.com/notifications).
+
 ## Inputs
 
 | Input | Required | Default | Description |
@@ -132,7 +136,7 @@ A step that fails under `continue-on-error: true` does not make the job fail, so
 | **Down** | The deadline passed with no ping, or a `/fail` ping arrived. You get an alert, and another on recovery. |
 | **Unknown** | Picokoi itself was degraded while your ping was due. Instead of firing a false **Down** alert for a ping it may have missed, Picokoi marks the window **Unknown** and resumes on the next clean period. Its outages are listed at [picokoi.com/status](https://picokoi.com/status). |
 
-Free accounts monitor up to 20 checks. Docs: [picokoi.com/help](https://picokoi.com/help).
+Free accounts get up to 20 checks and 20 event sources. Docs: [picokoi.com/help](https://picokoi.com/help).
 
 ## Security
 
