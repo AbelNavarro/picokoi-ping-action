@@ -1,4 +1,4 @@
-name: Picokoi Heartbeat Ping
+name: Picokoi Notify
 description: Ping a Picokoi heartbeat check from a scheduled workflow, or send a Picokoi event when a push or PR build fails.
 author: Picokoi
 branding:

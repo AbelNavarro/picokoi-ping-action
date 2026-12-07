@@ -1,4 +1,6 @@
-# Picokoi Heartbeat Ping
+# Picokoi Notify
+
+*Formerly "Picokoi Heartbeat Ping". `uses: AbelNavarro/picokoi-ping-action@v1` is unchanged.*
 
 Get told when a GitHub Actions workflow fails, by email, Slack, Discord, Microsoft Teams, Telegram or a signed webhook, through [Picokoi](https://picokoi.com). Pick the mode by **how the workflow is triggered**:
 
