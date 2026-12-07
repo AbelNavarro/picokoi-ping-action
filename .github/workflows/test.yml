@@ -40,8 +40,11 @@ jobs:
           python3 tests/server.py "$RUNNER_TEMP/hits.log" "$RUNNER_TEMP/port" >/dev/null 2>&1 &
           for _ in $(seq 1 50); do [ -s "$RUNNER_TEMP/port" ] && break; sleep 0.1; done
           port="$(cat "$RUNNER_TEMP/port")"
-          echo "url=http://127.0.0.1:$port/pk_test" >>"$GITHUB_OUTPUT"
-          echo "url500=http://127.0.0.1:$port/500/pk_test" >>"$GITHUB_OUTPUT"
+          {
+            echo "url=http://127.0.0.1:$port/pk_test"
+            echo "url500=http://127.0.0.1:$port/500/pk_test"
+            echo "event=http://127.0.0.1:$port/e/pke_test"
+          } >>"$GITHUB_OUTPUT"
 
       - name: status=success
         id: success
@@ -98,6 +101,33 @@ jobs:
           status: success
           retries: "0"
 
+      - name: event-url while the job is succeeding is skipped
+        id: event_skip
+        uses: ./
+        with:
+          event-url: ${{ steps.sink.outputs.event }}
+
+      - name: event-url, notify-on=always
+        id: event_always
+        uses: ./
+        with:
+          event-url: ${{ steps.sink.outputs.event }}
+          notify-on: always
+
+      - name: event-url, status=fail
+        id: event_fail
+        uses: ./
+        with:
+          event-url: ${{ steps.sink.outputs.event }}
+          status: fail
+
+      - name: ping-url holding an event URL fails the step
+        id: wrongurl
+        continue-on-error: true
+        uses: ./
+        with:
+          ping-url: ${{ steps.sink.outputs.event }}
+
       - name: Check requests and outputs
         shell: bash
         env:
@@ -111,9 +141,14 @@ jobs:
           HARD: ${{ steps.unreachable_hard.outcome }}
           H500: ${{ steps.http500.outcome }}
           H500_SENT: ${{ steps.http500.outputs.sent }}
+          SKIP_KIND: ${{ steps.event_skip.outputs.kind }}
+          SKIP_SENT: ${{ steps.event_skip.outputs.sent }}
+          ALWAYS_SENT: ${{ steps.event_always.outputs.sent }}
+          EFAIL_KIND: ${{ steps.event_fail.outputs.kind }}
+          WRONGURL: ${{ steps.wrongurl.outcome }}
         run: |
           set -u
-          printf 'GET /pk_test\nGET /pk_test/fail\nGET /pk_test\nGET /500/pk_test\n' >"$RUNNER_TEMP/want.log"
+          printf 'GET /pk_test\nGET /pk_test/fail\nGET /pk_test\nGET /500/pk_test\nPOST /e/pke_test\nPOST /e/pke_test\n' >"$RUNNER_TEMP/want.log"
           diff "$RUNNER_TEMP/want.log" "$RUNNER_TEMP/hits.log"
           test "$SUCCESS_KIND" = success
           test "$SUCCESS_SENT" = true
@@ -125,6 +160,12 @@ jobs:
           test "$HARD" = failure
           test "$H500" = success
           test "$H500_SENT" = false
+          test "$SKIP_KIND" = success
+          test "$SKIP_SENT" = false
+          test "$ALWAYS_SENT" = true
+          test "$EFAIL_KIND" = failure
+          test "$WRONGURL" = failure
+          python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); assert b["level"] == "error" and b["title"].startswith("test failed: "), b' "$RUNNER_TEMP/hits.log.body"
           echo "all action checks passed"
 
   # status=auto after a real failed step must send /fail. The job fails on
@@ -144,6 +185,7 @@ jobs:
           python3 tests/server.py "$RUNNER_TEMP/hits.log" "$RUNNER_TEMP/port" >/dev/null 2>&1 &
           for _ in $(seq 1 50); do [ -s "$RUNNER_TEMP/port" ] && break; sleep 0.1; done
           echo "url=http://127.0.0.1:$(cat "$RUNNER_TEMP/port")/pk_test" >>"$GITHUB_OUTPUT"
+          echo "event=http://127.0.0.1:$(cat "$RUNNER_TEMP/port")/e/pke_test" >>"$GITHUB_OUTPUT"
       - name: The job's real work fails
         run: exit 1
       - name: Picokoi ping
@@ -152,12 +194,17 @@ jobs:
         uses: ./
         with:
           ping-url: ${{ steps.sink.outputs.url }}
+      - name: Picokoi event
+        if: always()
+        uses: ./
+        with:
+          event-url: ${{ steps.sink.outputs.event }}
       - name: Record what the sink saw
         id: hits
         if: always()
         shell: bash
         # Only the path shape leaves the job: the test token never does.
-        run: echo "hits=$(sed 's/pk_test/TOKEN/' "$RUNNER_TEMP/hits.log" | tr '\n' ',')" >>"$GITHUB_OUTPUT"
+        run: echo "hits=$(sed -e 's/pke_test/ETOKEN/' -e 's/pk_test/TOKEN/' "$RUNNER_TEMP/hits.log" | tr '\n' ',')" >>"$GITHUB_OUTPUT"
 
   check-auto-after-failure:
     needs: auto-after-failure
@@ -170,5 +217,5 @@ jobs:
           HITS: ${{ needs.auto-after-failure.outputs.hits }}
         run: |
           test "$KIND" = fail
-          test "$HITS" = "GET /TOKEN/fail,"
-          echo "auto after failure sent /fail"
+          test "$HITS" = "GET /TOKEN/fail,POST /e/ETOKEN,"
+          echo "auto after failure sent /fail and an event"

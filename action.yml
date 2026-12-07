@@ -1,18 +1,42 @@
 name: Picokoi Heartbeat Ping
-description: Ping a Picokoi heartbeat check when a scheduled GitHub Actions workflow succeeds or fails.
+description: Ping a Picokoi heartbeat check from a scheduled workflow, or send a Picokoi event when a push or PR build fails.
 author: Picokoi
 branding:
   icon: activity
   color: blue
 
+# Set exactly one of ping-url or event-url:
+#   on: schedule                    -> ping-url  (heartbeat check: also alerts when a run never happens)
+#   on: push, pull_request, release -> event-url (event source: notifies when the build fails)
 inputs:
   ping-url:
-    description: Your check's full ping URL (https://ping.picokoi.com/<token>). Store it in a secret, e.g. secrets.PICOKOI_PING_URL.
-    required: true
+    description: "Scheduled workflows: a heartbeat check's ping URL (https://ping.picokoi.com/<token>), from a secret such as secrets.PICOKOI_PING_URL."
+    required: false
+    default: ""
+  event-url:
+    description: "Push, pull request and other triggered workflows: an event source's URL (https://ping.picokoi.com/e/pke_<token>), from a secret such as secrets.PICOKOI_EVENT_URL."
+    required: false
+    default: ""
   status:
-    description: "auto (default: success ping when the job is succeeding, /fail ping when it failed or was cancelled), success, or fail."
+    description: "auto (default: the job's status), success, or fail. failure and cancelled are accepted too, so the job.status values work."
     required: false
     default: auto
+  notify-on:
+    description: "event-url only: failure (default: send an event only when the job failed) or always (after every run)."
+    required: false
+    default: failure
+  title:
+    description: "event-url only: the event title. Default: '<workflow> failed: <owner/repo> (<branch>)'."
+    required: false
+    default: ""
+  message:
+    description: "event-url only: the event message. Default: repository, branch, commit, trigger and job."
+    required: false
+    default: ""
+  dedup-key:
+    description: "event-url only: retry key; repeats within 24 hours are dropped. Default: one event per job and run attempt."
+    required: false
+    default: ""
   timeout:
     description: Seconds allowed for each attempt (1-300).
     required: false
@@ -22,16 +46,16 @@ inputs:
     required: false
     default: "5"
   fail-on-error:
-    description: Fail this step when the ping cannot be sent. Default false, so a network blip to Picokoi never breaks your job. Invalid inputs always fail the step.
+    description: Fail this step when Picokoi can't be reached. Default false, so a network blip to Picokoi never breaks your job. Invalid inputs always fail the step.
     required: false
     default: "false"
 
 outputs:
   kind:
-    description: The ping that was attempted, success or fail.
+    description: "ping-url: the ping that was attempted, success or fail. event-url: the job's status, success, failure or cancelled."
     value: ${{ steps.ping.outputs.kind }}
   sent:
-    description: true if Picokoi accepted the ping, false otherwise.
+    description: true if Picokoi accepted the ping or event, false otherwise (including an event skipped by notify-on).
     value: ${{ steps.ping.outputs.sent }}
 
 runs:
@@ -43,8 +67,13 @@ runs:
       # interpolated into `run:`, so no input can inject shell code.
       env:
         PICOKOI_PING_URL: ${{ inputs.ping-url }}
+        PICOKOI_EVENT_URL: ${{ inputs.event-url }}
         PICOKOI_STATUS: ${{ inputs.status }}
         PICOKOI_JOB_STATUS: ${{ job.status }}
+        PICOKOI_NOTIFY_ON: ${{ inputs.notify-on }}
+        PICOKOI_TITLE: ${{ inputs.title }}
+        PICOKOI_MESSAGE: ${{ inputs.message }}
+        PICOKOI_DEDUP_KEY: ${{ inputs.dedup-key }}
         PICOKOI_TIMEOUT: ${{ inputs.timeout }}
         PICOKOI_RETRIES: ${{ inputs.retries }}
         PICOKOI_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}

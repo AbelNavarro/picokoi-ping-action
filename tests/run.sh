@@ -9,6 +9,7 @@ ping="$here/../ping.sh"
 work="$(mktemp -d)"
 hits="$work/hits.log"
 TOKEN="pk_dummy"
+ETOKEN="pke_dummy"
 
 python3 "$here/server.py" "$hits" "$work/port" &
 server_pid=$!
@@ -42,12 +43,15 @@ run() {
   fi
   if [ "$want_hit" = "-" ]; then
     if [ -n "$got_hit" ]; then bad "$name: unexpected request: $got_hit"; return; fi
-  elif [ "$got_hit" != "GET $want_hit" ]; then
-    bad "$name: server saw '$got_hit', want 'GET $want_hit'"
-    return
+  else
+    case "$want_hit" in "POST "*) ;; *) want_hit="GET $want_hit" ;; esac
+    if [ "$got_hit" != "$want_hit" ]; then
+      bad "$name: server saw '$got_hit', want '$want_hit'"
+      return
+    fi
   fi
   case "$out" in
-    *"$TOKEN"*) bad "$name: token leaked in output: $out"; return ;;
+    *"$TOKEN"* | *"$ETOKEN"*) bad "$name: token leaked in output: $out"; return ;;
   esac
   ok "$name"
 }
@@ -119,6 +123,71 @@ if [ -z "$leaks" ] && printf '%s\n' "$out" | grep -q '^::warning title=Picokoi p
   ok "GitHub Actions mode: HTTP 500 gives a warning annotation and sent=false"
 else
   bad "GitHub Actions mode, HTTP 500: leaks='$leaks' output: $out"
+fi
+
+# ---------------------------------------------------------------- event mode
+E="PICOKOI_EVENT_URL=$BASE/e/$ETOKEN"
+GH=(GITHUB_REPOSITORY=octo/app GITHUB_REF_NAME=main GITHUB_SHA=0123456789abcdef0123 GITHUB_WORKFLOW=CI GITHUB_JOB=build GITHUB_EVENT_NAME=push GITHUB_ACTOR=octocat GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=1 GITHUB_SERVER_URL=https://github.com)
+
+# body_is NAME PYTHON_EXPR: the last POST body parses as JSON and the
+# expression (over b, the parsed body, and k, the Idempotency-Key) is true.
+body_is() {
+  if python3 - "$hits.body" "$hits.key" "$2" <<'PY'
+import json, sys
+b = json.load(open(sys.argv[1], encoding="utf-8"))
+k = open(sys.argv[2]).read()
+sys.exit(0 if eval(sys.argv[3]) else 1)
+PY
+  then ok "$1: body"; else bad "$1: body $(cat "$hits.body") key=$(cat "$hits.key")"; fi
+}
+
+# shellcheck disable=SC2086 # "${GH[@]}" is a list of VAR=VALUE words on purpose
+run "event: failure sends one POST"                0 "POST /e/$ETOKEN" "$E" PICOKOI_JOB_STATUS=failure "${GH[@]}"
+body_is "event: failure" 'b["title"] == "CI failed: octo/app (main)" and b["level"] == "error" and b["url"] == "https://github.com/octo/app/actions/runs/42" and k == "gha-42-1-build" and "Commit: 0123456789ab" in b["message"] and "Trigger: push by octocat" in b["message"] and b["tags"] == ["github-actions"] and b["data"]["status"] == "failure" and b["data"]["sha"] == "0123456789abcdef0123"'
+run "event: success skipped by default"            0 -                 "$E" PICOKOI_JOB_STATUS=success "${GH[@]}"
+run "event: cancelled skipped by default"          0 -                 "$E" PICOKOI_JOB_STATUS=cancelled "${GH[@]}"
+run "event: status=fail sends"                     0 "POST /e/$ETOKEN" "$E" PICOKOI_STATUS=fail "${GH[@]}"
+run "event: notify-on=always, success"             0 "POST /e/$ETOKEN" "$E" PICOKOI_NOTIFY_ON=always PICOKOI_JOB_STATUS=success "${GH[@]}"
+body_is "event: success" 'b["title"] == "CI passed: octo/app (main)" and b["level"] == "success"'
+run "event: notify-on=always, cancelled"           0 "POST /e/$ETOKEN" "$E" PICOKOI_NOTIFY_ON=always PICOKOI_JOB_STATUS=cancelled "${GH[@]}"
+body_is "event: cancelled" 'b["title"] == "CI was cancelled: octo/app (main)" and b["level"] == "warning"'
+run "event: re-run attempt"                        0 "POST /e/$ETOKEN" "$E" PICOKOI_JOB_STATUS=failure "${GH[@]}" GITHUB_RUN_ATTEMPT=2
+body_is "event: re-run attempt" 'b["url"].endswith("/runs/42/attempts/2") and k == "gha-42-2-build"'
+run "event: custom title, message, dedup-key"      0 "POST /e/$ETOKEN" "$E" PICOKOI_JOB_STATUS=failure "${GH[@]}" 'PICOKOI_TITLE=Say "hi" \ now' "PICOKOI_MESSAGE=line1
+line2	tab" PICOKOI_DEDUP_KEY=deploy-abc
+body_is "event: escaping" 'b["title"] == "Say \"hi\" \\ now" and b["message"] == "line1\nline2\ttab" and k == "deploy-abc"'
+run "event: long title cut to 200 bytes"           0 "POST /e/$ETOKEN" "$E" PICOKOI_JOB_STATUS=failure "PICOKOI_TITLE=$(printf 'a%.0s' $(seq 1 199))é and more"
+body_is "event: long title" 'len(b["title"].encode()) <= 200 and b["title"] == "a" * 199'
+run "event: outside GitHub, no link or key"        0 "POST /e/$ETOKEN" "$E" PICOKOI_JOB_STATUS=failure
+body_is "event: outside GitHub" 'b["title"] == "Workflow failed" and "url" not in b and k == ""'
+run "event: trailing slash stripped"               0 "POST /e/$ETOKEN" "PICOKOI_EVENT_URL=$BASE/e/$ETOKEN/" PICOKOI_JOB_STATUS=failure
+
+run "no URL on a pull request (fork) skips"        0 - PICOKOI_JOB_STATUS=failure GITHUB_EVENT_NAME=pull_request
+run "no URL on push still fails"                   2 - PICOKOI_JOB_STATUS=failure GITHUB_EVENT_NAME=push
+run "event: both URLs rejected"                    2 - "$E" "$U" PICOKOI_JOB_STATUS=failure
+run "event: ping URL in event-url rejected"        2 - "PICOKOI_EVENT_URL=$BASE/$TOKEN" PICOKOI_JOB_STATUS=failure
+run "event: event URL in ping-url rejected"        2 - "PICOKOI_PING_URL=$BASE/e/$ETOKEN" PICOKOI_JOB_STATUS=failure
+run "event: plain http to a public host rejected"  2 - "PICOKOI_EVENT_URL=http://example.com/e/$ETOKEN" PICOKOI_JOB_STATUS=failure
+run "event: notify-on=sometimes rejected"          2 - "$E" PICOKOI_JOB_STATUS=failure PICOKOI_NOTIFY_ON=sometimes
+run "event: bad dedup-key rejected"                2 - "$E" PICOKOI_JOB_STATUS=failure 'PICOKOI_DEDUP_KEY=a b'
+run "event: HTTP 500, fail-on-error=false passes"  0 "POST /500/e/$ETOKEN" "PICOKOI_EVENT_URL=$BASE/500/e/$ETOKEN" PICOKOI_JOB_STATUS=failure PICOKOI_RETRIES=0
+run "event: HTTP 500, fail-on-error=true fails"    1 "POST /500/e/$ETOKEN" "PICOKOI_EVENT_URL=$BASE/500/e/$ETOKEN" PICOKOI_JOB_STATUS=failure PICOKOI_RETRIES=0 PICOKOI_FAIL_ON_ERROR=true
+
+: >"$gh_out"
+out="$(env -i PATH="$PATH" GITHUB_ACTIONS=true GITHUB_OUTPUT="$gh_out" "$E" PICOKOI_JOB_STATUS=failure "${GH[@]}" bash "$ping" 2>&1)"
+leaks="$(printf '%s\n' "$out" | grep -F "$ETOKEN" | grep -v '^::add-mask::' || true)"
+first="$(printf '%s\n' "$out" | head -n 1)"
+if [ -z "$leaks" ] && [ "${first#::add-mask::}" != "$first" ] && grep -qx "kind=failure" "$gh_out" && grep -qx "sent=true" "$gh_out"; then
+  ok "event, GitHub Actions mode: masks first, writes outputs, no leaks"
+else
+  bad "event, GitHub Actions mode: leaks='$leaks' outputs='$(cat "$gh_out")' output: $out"
+fi
+: >"$gh_out"
+env -i PATH="$PATH" GITHUB_ACTIONS=true GITHUB_OUTPUT="$gh_out" "$E" PICOKOI_JOB_STATUS=success "${GH[@]}" bash "$ping" >/dev/null 2>&1
+if grep -qx "kind=success" "$gh_out" && grep -qx "sent=false" "$gh_out"; then
+  ok "event, GitHub Actions mode: skipped success writes sent=false"
+else
+  bad "event, skipped success outputs: $(cat "$gh_out")"
 fi
 
 [ ! -e /tmp/pwned ] || bad "shell injection created /tmp/pwned"
