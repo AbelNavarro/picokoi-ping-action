@@ -55,7 +55,7 @@ jobs:
           event-url: ${{ secrets.PICOKOI_EVENT_URL }}
 ```
 
-A failed build sends one event titled `CI failed: owner/repo (branch)` with level `error`, the commit, trigger and job, and a link to the run. Successful builds send nothing; add `notify-on: always` to hear about every build. Each job sends at most one event per run attempt (Picokoi drops repeats of the same retry key), so matrix legs of one job share it; pass `dedup-key: run-${{ github.run_id }}-${{ strategy.job-index }}` for one per leg. Pull requests from forks get no secrets: there the step skips with a warning instead of failing your build.
+A failed build sends one event titled `<workflow> failed: owner/repo (branch)` (here `CI failed: …`) with level `error`, the commit, trigger and job, and a link to the run. Successful builds send nothing; add `notify-on: always` to hear about every build. Each job sends at most one event per run attempt (Picokoi drops repeats of the same retry key), so matrix legs of one job share it; pass `dedup-key: run-${{ github.run_id }}-${{ strategy.job-index }}` for one per leg. Pull requests from forks get no secrets: there the step skips with a warning instead of failing your build.
 
 ## Quickstart: scheduled workflows (`ping-url`)
 
