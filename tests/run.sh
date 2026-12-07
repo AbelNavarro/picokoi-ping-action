@@ -151,6 +151,8 @@ run "event: notify-on=always, success"             0 "POST /e/$ETOKEN" "$E" PICO
 body_is "event: success" 'b["title"] == "CI passed: octo/app (main)" and b["level"] == "success"'
 run "event: notify-on=always, cancelled"           0 "POST /e/$ETOKEN" "$E" PICOKOI_NOTIFY_ON=always PICOKOI_JOB_STATUS=cancelled "${GH[@]}"
 body_is "event: cancelled" 'b["title"] == "CI was cancelled: octo/app (main)" and b["level"] == "warning"'
+run "event: pull request shows branch and number" 0 "POST /e/$ETOKEN" "$E" PICOKOI_JOB_STATUS=failure "${GH[@]}" GITHUB_REF_NAME=4/merge GITHUB_HEAD_REF=fix-parser GITHUB_EVENT_NAME=pull_request
+body_is "event: pull request" 'b["title"] == "CI failed: octo/app (fix-parser, PR #4)" and "Branch: fix-parser, PR #4" in b["message"] and b["data"]["ref"] == "4/merge"'
 run "event: re-run attempt"                        0 "POST /e/$ETOKEN" "$E" PICOKOI_JOB_STATUS=failure "${GH[@]}" GITHUB_RUN_ATTEMPT=2
 body_is "event: re-run attempt" 'b["url"].endswith("/runs/42/attempts/2") and k == "gha-42-2-build"'
 run "event: custom title, message, dedup-key"      0 "POST /e/$ETOKEN" "$E" PICOKOI_JOB_STATUS=failure "${GH[@]}" 'PICOKOI_TITLE=Say "hi" \ now' "PICOKOI_MESSAGE=line1

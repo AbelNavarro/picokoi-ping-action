@@ -50,6 +50,17 @@ json_str() {
 
 repo="${GITHUB_REPOSITORY:-}"
 ref="${GITHUB_REF_NAME:-}"
+# Pull requests: GITHUB_REF_NAME is "<number>/merge"; show the PR's own branch
+# and number instead ("my-branch, PR #4").
+shown_ref="$ref"
+if [ -n "${GITHUB_HEAD_REF:-}" ]; then
+  shown_ref="$GITHUB_HEAD_REF"
+  pr="${ref%/merge}"
+  case "$pr" in
+    '' | *[!0-9]*) ;;
+    *) shown_ref="$shown_ref, PR #$pr" ;;
+  esac
+fi
 sha="${GITHUB_SHA:-}"
 workflow="$(cut_bytes "${GITHUB_WORKFLOW:-Workflow}" 100)"
 job="$(cut_bytes "${GITHUB_JOB:-}" 100)"
@@ -68,7 +79,7 @@ title="${PICOKOI_TITLE:-}"
 if [ -z "$title" ]; then
   title="$workflow $verb"
   if [ -n "$repo" ]; then title="$title: $repo"; fi
-  if [ -n "$ref" ]; then title="$title ($ref)"; fi
+  if [ -n "$shown_ref" ]; then title="$title ($shown_ref)"; fi
 fi
 title="$(cut_bytes "$title" 200)"
 
@@ -77,7 +88,7 @@ if [ -z "$message" ]; then
   line() { if [ -n "$2" ]; then message="${message:+$message
 }$1: $2"; fi; }
   line Repository "$repo"
-  line Branch "$ref"
+  line Branch "$shown_ref"
   line Commit "${sha:0:12}"
   by=""
   if [ -n "$trigger" ]; then by="$trigger"; fi

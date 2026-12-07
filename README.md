@@ -171,7 +171,7 @@ Set exactly one of `ping-url` and `event-url`.
 | `ping-url` | | Scheduled workflows: a heartbeat check's ping URL, `https://ping.picokoi.com/<token>`. Pass it from a secret. |
 | `status` | `auto` | The job's result. `auto` reads `job.status`. `success` or `fail` force one; `failure` and `cancelled` are accepted too, so `${{ job.status }}` works. With `ping-url`, anything but success sends `/fail`. |
 | `notify-on` | `failure` | `event-url` only: `failure` sends an event only when the job failed (not when it succeeded or was cancelled); `always` sends one after every run, with level `success`, `error` or `warning` (cancelled). |
-| `title` | | `event-url` only: the event title, up to 200 characters. Default `<workflow> failed: <owner/repo> (<branch>)`. |
+| `title` | | `event-url` only: the event title, up to 200 characters. Default `<workflow> failed: <owner/repo> (<branch>)`; on pull requests `(<branch>, PR #<number>)`. |
 | `message` | | `event-url` only: the event message, up to 4,000 characters. Default: repository, branch, commit, trigger and job. |
 | `dedup-key` | | `event-url` only: retry key (1-128 of `A-Z a-z 0-9 . _ : @ / -`); repeats within 24 hours are dropped. Default `gha-<run id>-<attempt>-<job>`. |
 | `timeout` | `10` | Seconds allowed for each attempt, 1 to 300. |
